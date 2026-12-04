@@ -609,7 +609,7 @@ const Approvals = () => {
   const fetchPending = async (pg = page) => {
     setLoading(true);
     try {
-      const q = new URLSearchParams({ date: filters.date, agent: filters.agent, account: filters.account, page: String(pg), limit: String(LIMIT) });
+      const q = new URLSearchParams({ date: filters.date, agent: filters.agent, account: filters.account, page: String(pg), limit: String(LIMIT), requesterId: user?.id ? String(user.id) : '' });
       if (activeTab === 'payments') {
         q.append('status', 'pending_approval');
         const res = await fetch(`/api/payments?${q.toString()}`);

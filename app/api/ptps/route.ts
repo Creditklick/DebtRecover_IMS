@@ -20,15 +20,32 @@ export async function GET(req: NextRequest) {
   const skip           = (page - 1) * limit;
   const requesterId    = searchParams.get('requesterId');
 
-  let agentFilter: any = agent ? { name: { contains: agent, mode: 'insensitive' } } : undefined;
-  let agentIdFilter: any = undefined;
-  
-  if (requesterId) {
-    const rUser = await prisma.user.findUnique({ where: { id: Number(requesterId) } });
-    if (rUser?.role === 'agent') {
-      agentIdFilter = Number(requesterId);
-      agentFilter = undefined;
-    }
+  const agentFilter: any = agent ? { name: { contains: agent, mode: 'insensitive' } } : undefined;
+
+  // ── Role-wise visibility ──
+  // admin   → all PTPs
+  // manager → own + subordinates' PTPs
+  // agent / any other role → only own PTPs (current or original agent)
+  // no / unknown requester → nothing
+  const emptyResult = {
+    data: [], total: 0, page: 1, limit: 25, totalPages: 0,
+    summary: Object.fromEntries(['pending', 'paid', 'kept', 'broken', 'total', 'approved'].map(k => [k, { count: 0, amount: 0 }])),
+  };
+  const rId = Number(requesterId);
+  if (!requesterId || !Number.isInteger(rId) || rId <= 0) return NextResponse.json(emptyResult);
+
+  const rUser = await prisma.user.findUnique({
+    where: { id: rId },
+    select: { id: true, role: true, subordinates: { select: { id: true } } },
+  });
+  if (!rUser) return NextResponse.json(emptyResult);
+
+  const role = (rUser.role || '').toLowerCase();
+  let visibleAgentIds: number[] | null = null; // null = no restriction (admin)
+  if (role === 'manager') {
+    visibleAgentIds = [rUser.id, ...rUser.subordinates.map(s => s.id)];
+  } else if (role !== 'admin') {
+    visibleAgentIds = [rUser.id];
   }
 
   // Date filter: range takes priority over single date
@@ -47,20 +64,24 @@ export async function GET(req: NextRequest) {
       transferStatus: transferStatusFilter || undefined,
       recoveryStatus: recoveryStatus || undefined,
       flag:    flag === 'null' ? null : (flag || undefined),
-      OR: account
-        ? [
-            { customer: { account_no: { contains: account, mode: 'insensitive' } } },
-            { customer: { name:       { contains: account, mode: 'insensitive' } } },
-          ]
-        : undefined,
+      agent:   agentFilter,
     };
-    
-    if (agentIdFilter) {
-      where.OR = where.OR || [];
-      where.OR.push({ agentId: agentIdFilter }, { originalAgentId: agentIdFilter });
-    } else if (agentFilter) {
-      where.agent = agentFilter;
+
+    // Combine search + role scope with AND so one OR can never widen the other
+    const andClauses: any[] = [];
+    if (account) {
+      andClauses.push({ OR: [
+        { customer: { account_no: { contains: account, mode: 'insensitive' } } },
+        { customer: { name:       { contains: account, mode: 'insensitive' } } },
+      ] });
     }
+    if (visibleAgentIds) {
+      andClauses.push({ OR: [
+        { agentId:         { in: visibleAgentIds } },
+        { originalAgentId: { in: visibleAgentIds } },
+      ] });
+    }
+    if (andClauses.length) where.AND = andClauses;
 
   try {
     const [ptps, total, globalAgg, approvedAgg, originalAgg] = await prisma.$transaction([
@@ -90,11 +111,11 @@ export async function GET(req: NextRequest) {
       }),
       // 5. Total Raised (based on originalAgentId for correct lifetime metrics)
       prisma.pTP.aggregate({
-        where: { 
-          ...where, 
-          OR: undefined, 
-          originalAgentId: agentIdFilter ? agentIdFilter : undefined,
-          agent: agentFilter ? agentFilter : undefined
+        where: {
+          ...where,
+          // keep the account search, but count by who RAISED the PTP
+          AND: account ? [andClauses[0]] : undefined,
+          originalAgentId: visibleAgentIds ? { in: visibleAgentIds } : undefined,
         },
         _count: { _all: true },
         _sum:   { amount: true },
