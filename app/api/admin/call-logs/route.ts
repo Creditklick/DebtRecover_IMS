@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { getVisibleUserIds } from '@/lib/visibility';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,6 +38,12 @@ export async function GET(request: Request) {
         }
       });
     }
+    // Role-wise visibility: admin all, manager own team, agent only own logs
+    const visibility = await getVisibleUserIds(searchParams.get('requesterId'));
+    if (!visibility.all) {
+      andConditions.push({ userId: { in: visibility.ids } });
+    }
+
     if (agentId && agentId !== 'all') {
       andConditions.push({ userId: Number(agentId) });
     }

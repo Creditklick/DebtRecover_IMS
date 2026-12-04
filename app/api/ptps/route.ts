@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { schedulePTPJob } from '@/lib/ptp-scheduler';
+import { getVisibleUserIds } from '@/lib/visibility';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,29 +25,16 @@ export async function GET(req: NextRequest) {
 
   // ── Role-wise visibility ──
   // admin   → all PTPs
-  // manager → own + subordinates' PTPs
+  // manager → own + team (subordinates + agents in managed portfolios)
   // agent / any other role → only own PTPs (current or original agent)
   // no / unknown requester → nothing
   const emptyResult = {
     data: [], total: 0, page: 1, limit: 25, totalPages: 0,
     summary: Object.fromEntries(['pending', 'paid', 'kept', 'broken', 'total', 'approved'].map(k => [k, { count: 0, amount: 0 }])),
   };
-  const rId = Number(requesterId);
-  if (!requesterId || !Number.isInteger(rId) || rId <= 0) return NextResponse.json(emptyResult);
-
-  const rUser = await prisma.user.findUnique({
-    where: { id: rId },
-    select: { id: true, role: true, subordinates: { select: { id: true } } },
-  });
-  if (!rUser) return NextResponse.json(emptyResult);
-
-  const role = (rUser.role || '').toLowerCase();
-  let visibleAgentIds: number[] | null = null; // null = no restriction (admin)
-  if (role === 'manager') {
-    visibleAgentIds = [rUser.id, ...rUser.subordinates.map(s => s.id)];
-  } else if (role !== 'admin') {
-    visibleAgentIds = [rUser.id];
-  }
+  const visibility = await getVisibleUserIds(requesterId);
+  if (!visibility.all && visibility.ids.length === 0) return NextResponse.json(emptyResult);
+  const visibleAgentIds: number[] | null = visibility.ids; // null = admin, no restriction
 
   // Date filter: range takes priority over single date
   let dateFilter: any = undefined;

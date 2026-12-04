@@ -38,10 +38,14 @@ export default function CallLogsPage() {
     fetchAgents();
   }, [user]);
 
+  const isAgent = (user?.role || '').toLowerCase() === 'agent';
+
   const fetchLogs = async () => {
+    if (!user) return;
     setLoading(true);
     try {
       const params = new URLSearchParams();
+      params.append('requesterId', String(user.id));
       if (dateFrom) params.append('dateFrom', dateFrom);
       if (dateTo) params.append('dateTo', dateTo);
       if (actionDate) params.append('actionDate', actionDate);
@@ -64,7 +68,7 @@ export default function CallLogsPage() {
 
   useEffect(() => {
     fetchLogs();
-  }, [dateFrom, dateTo, actionDate, agentId, page]);
+  }, [dateFrom, dateTo, actionDate, agentId, page, user?.id]);
 
   useEffect(() => {
     setPageInput(String(page));
@@ -130,13 +134,13 @@ export default function CallLogsPage() {
             <span style={{ fontSize: 9, fontWeight: 800, color: 'var(--txt3)', textTransform: 'uppercase', letterSpacing: 0.5 }}>Action Date (VOC)</span>
             <input type="date" value={actionDate} onChange={(e) => setActionDate(e.target.value)} style={{ padding: '6px 10px', background: 'var(--bg3)', border: '1px solid var(--bdr)', borderRadius: 6, fontSize: 11, color: 'var(--txt)', outline: 'none' }} />
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {!isAgent && <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             <span style={{ fontSize: 9, fontWeight: 800, color: 'var(--txt3)', textTransform: 'uppercase', letterSpacing: 0.5 }}>Filter by Agent</span>
             <select value={agentId} onChange={(e) => setAgentId(e.target.value)} style={{ padding: '6px 10px', background: 'var(--bg3)', border: '1px solid var(--bdr)', borderRadius: 6, fontSize: 11, color: 'var(--txt)', outline: 'none', minWidth: 150 }}>
               <option value="all">All Agents</option>
               {agents.map(a => <option key={a.id} value={a.id}>{a.name} ({a.empId})</option>)}
             </select>
-          </div>
+          </div>}
           <button 
             onClick={() => {
               setDateFrom('');
